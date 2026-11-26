@@ -211,8 +211,22 @@ Func GUI_Choose_Drive()
 		Step3_Check("bad")
 
 	EndIf
+	Show_Summary()
 	SendReport("End-GUI_Choose_Drive")
 EndFunc   ;==>GUI_Choose_Drive
+
+; NewLili: one-line summary of target key and ISO, shown in the step 5 status label
+Func Summary_Text()
+	Local $s = ""
+	If FileExists($usb_letter & "\") Then $s = "USB : " & $usb_letter & " " & DriveGetLabel($usb_letter) & " - " & Round(DriveSpaceTotal($usb_letter) / 1024, 1) & " GB " & DriveGetFileSystem($usb_letter)
+	If IsString($file_set) And FileExists($file_set) Then $s &= @CRLF & "ISO : " & StringTrimLeft($file_set, StringInStr($file_set, "\", 0, -1)) & " (" & Round(FileGetSize($file_set) / 1048576) & " MB)"
+	Return $s
+EndFunc   ;==>Summary_Text
+
+Func Show_Summary()
+	Local $s = Summary_Text()
+	If $s <> "" Then UpdateStatus($s)
+EndFunc   ;==>Show_Summary
 
 Func GUI_Refresh_Drives()
 	Refresh_DriveList()
@@ -279,6 +293,7 @@ Func GUI_Choose_ISO($source_file)
 		EndIf
 	EndIf
 
+	Show_Summary()
 	SendAppviewStats(get_extension($source_file)&" as source")
 
 	SendReport("End-GUI_Choose_ISO")
@@ -938,6 +953,14 @@ Func GUI_Launch_Creation()
 
 	; Initializing log file, already initialized when using verbose_logging
 	If ReadSetting( "General", "verbose_logging") <> "yes" Then InitLog()
+
+	; NewLili: always confirm target key and source before writing anything
+	If GUICtrlRead($formater) <> $GUI_CHECKED And $annuler <> 2 Then
+		If MsgBox(49, "NewLili - Confirm", "Files will be written to this key:" & @CRLF & @CRLF & Summary_Text() & @CRLF & @CRLF & "Continue ?") <> 1 Then
+			GUICtrlSetState($combo, $GUI_ENABLE)
+			Return ""
+		EndIf
+	EndIf
 
 	; Format option has been selected
 	If (GUICtrlRead($formater) == $GUI_CHECKED) And $annuler <> 2 Then
