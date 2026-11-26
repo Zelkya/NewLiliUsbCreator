@@ -339,6 +339,7 @@ EndIf
 #include "Boot_Menus.au3"
 #include "Checking_And_Recognizing.au3"
 #include "Releases.au3"
+#include "Catalog.au3"
 #include "LiLis_heart.au3"
 #include "GUI_Actions.au3"
 #include "Options_Menu.au3"

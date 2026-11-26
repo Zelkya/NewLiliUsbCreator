@@ -371,6 +371,7 @@ Func GUI_Download()
 		GUICtrlSetState($combo_linux, $GUI_SHOW)
 
 		GUICtrlSetData($combo_linux, $prefetched_linux_list)
+		If Catalog_Load() > 0 Then GUICtrlSetData($combo_linux, StringTrimRight(Catalog_ComboList(), 1))
 
 		$download_label2 = GUICtrlCreateLabel(Translate("Download"), 38 + $offsetx0 + 110, 210 + $offsety0 + 55, 150)
 		GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
@@ -479,6 +480,11 @@ EndFunc   ;==>GUI_Back_Download
 Func GUI_Select_Linux()
 	SendReport("Start-GUI_Select_Linux")
 	$selected_linux = GUICtrlRead($combo_linux)
+	If Catalog_Find($selected_linux) >= 0 Then
+		GUICtrlSetState($download_manual, $GUI_ENABLE)
+		GUICtrlSetState($download_auto, $GUI_ENABLE)
+		Return
+	EndIf
 
 	If StringInStr($selected_linux, ">>") = 0 Then
 		$release_in_list = FindReleaseFromDescription($selected_linux)
@@ -501,6 +507,10 @@ Func GUI_Download_Automatically()
 	$selected_linux = GUICtrlRead($combo_linux)
 	SendReport("Start-GUI_Download_Automatically (Downloading : "&$selected_linux&" )")
 	SendAppviewStats("Downloading ISO (Automatic)")
+	If Catalog_Find($selected_linux) >= 0 Then
+		DownloadCatalogEntry(Catalog_Find($selected_linux))
+		Return
+	EndIf
 	$release_in_list = FindReleaseFromDescription($selected_linux)
 	DownloadRelease($release_in_list, 1)
 	SendReport("End-GUI_Download_Automatically")
@@ -510,6 +520,10 @@ Func GUI_Download_Manually()
 	$selected_linux = GUICtrlRead($combo_linux)
 	SendReport("Start-GUI_Download_Manually (Downloading "&$selected_linux&" )")
 	SendAppviewStats("Downloading ISO (Manually)")
+	If Catalog_Find($selected_linux) >= 0 Then
+		ShellExecute($catalog_items[Catalog_Find($selected_linux)][1])
+		Return
+	EndIf
 	$release_in_list = FindReleaseFromDescription($selected_linux)
 	if ReleaseGetMirrorStatus($release_in_list)> 0 Then
 		DownloadRelease($release_in_list, 0)
@@ -736,6 +750,42 @@ Func DisplayMirrorList($latency_table, $release_in_list)
 	GUISetState($GUI_SHOW, $CONTROL_GUI)
 EndFunc   ;==>DisplayMirrorList
 
+Func DownloadCatalogEntry($idx)
+	SendReport("Start-DownloadCatalogEntry (" & $catalog_items[$idx][0] & ")")
+	Local $folder = FileSelectFolder("Please select destination folder for this download", "", -1, "", $CONTROL_GUI)
+	If @error Or $folder = "" Then Return
+	$folder = StringRegExpReplace($folder, "\\+$", "")
+	$iso_size = Number($catalog_items[$idx][2])
+	If DriveSpaceFree($folder & "\") < $iso_size / 1048576 Then
+		MsgBox(48, Translate("Please read"), "Not enough free space in " & $folder & " (" & Round($iso_size / 1073741824, 1) & " GB needed).")
+		Return
+	EndIf
+
+	GUI_Hide_Step2_Download_Menu()
+	GUI_Show_Back_Button()
+	$progress_bar = _ProgressCreate(38 + $offsetx0, 238 + $offsety0, 300, 30)
+	_ProgressSetImages($progress_bar, @ScriptDir & "\tools\img\progress_green.jpg", @ScriptDir & "\tools\img\progress_background.jpg")
+	_ProgressSetFont($progress_bar, "", -1, -1, 0x000000, 0)
+	$label_step2_status = GUICtrlCreateLabel("", 38 + $offsetx0, 231 + $offsety0 + 50, 300, 80)
+	GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
+	GUICtrlSetColor(-1, 0xFFFFFF)
+
+	Local $url = $catalog_items[$idx][1]
+	$filename = unix_path_to_name($url)
+	$temp_filename = $folder & "\" & $filename & ".lili-download"
+	$expected_sha256 = $catalog_items[$idx][3]
+	$current_download = InetGet($url, $temp_filename, 3, 1)
+	If InetGetInfo($current_download, 4) = 0 Then
+		UpdateStatusStep2(Translate("Downloading") & " " & $filename & @CRLF & Translate("from") & " " & URLToHostname($url))
+		Download_State()
+	Else
+		UpdateStatusStep2(Translate("Error while trying to download") & @CRLF & Translate("Please check your internet connection or try with another linux"))
+		Sleep(3000)
+		GUI_Back_Download()
+	EndIf
+	SendReport("End-DownloadCatalogEntry")
+EndFunc   ;==>DownloadCatalogEntry
+
 Func Download_State()
 	SendReport("Start-Download_State")
 	Global $current_download
@@ -763,6 +813,27 @@ Func Download_State()
 		_ProgressSetText($progress_bar, $percent_downloaded & "% ( " & RoundForceDecimal($newgetbytesread / (1024 * 1024)) & " / " & $iso_size_mb & " " & "MB" & " ) " & $estimated_time)
 		Sleep(3000)
 	Until InetGetInfo($current_download, 2)
+	; NewLili: report failed downloads and verify SHA-256 (catalog downloads)
+	If InetGetInfo($current_download, 3) = 0 Then
+		$expected_sha256 = ""
+		FileDelete($temp_filename)
+		UpdateStatusStep2("Download failed or interrupted." & @CRLF & Translate("Please check your internet connection or try with another linux"))
+		Sleep(3000)
+		GUI_Back_Download()
+		Return
+	EndIf
+	If $expected_sha256 <> "" Then
+		UpdateStatusStep2("Verifying SHA-256 (this can take a minute)...")
+		Local $sha_ok = Sha256_Matches($temp_filename, $expected_sha256)
+		$expected_sha256 = ""
+		If Not $sha_ok Then
+			FileDelete($temp_filename)
+			UpdateStatusStep2("SHA-256 mismatch: the file was deleted." & @CRLF & "Please try again.")
+			Sleep(4000)
+			GUI_Back_Download()
+			Return
+		EndIf
+	EndIf
 	$file_set = StringReplace($temp_filename,".lili-download","")
 	FileMove($temp_filename,$file_set)
 	_ProgressSet($progress_bar, 100)
